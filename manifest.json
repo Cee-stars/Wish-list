@@ -1,7 +1,7 @@
 {
-  "name": "きめるやつ",
-  "short_name": "きめる",
-  "description": "食べる？買う？を、下にスライドして決めるアプリ",
+  "name": "Wish List",
+  "short_name": "Wish List",
+  "description": "食べる？買う？を、下にスライドして決めるアプリ / Drag a card down to pick what to eat or buy",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0E0D0C",
