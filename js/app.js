@@ -75,7 +75,9 @@ const Haptics = (() => {
     light: () => fire(5),
     thud : () => { last = 0; fire([0, 22, 55, 16], 2, 90); },
     ok   : () => { last = 0; fire([0, 18, 45, 26, 40, 48], 3, 120); },
-    test : () => { last = 0; fire([0, 30, 80, 30, 80, 60], 4, 150); },
+    /* Vibration API が無い端末では、ボタンを指でタップしたこと自体が振動源。
+       コードからの切り替えは iOS 26.5 以降どうせ鳴らないので何もしない。 */
+    test : () => { if (canVibrate) { last = 0; fire([0, 30, 80, 30, 80, 60]); } },
     nativeVibrate: canVibrate,
   };
 })();
@@ -626,6 +628,14 @@ btnSound.onclick = () => {
 };
 paintSound();
 
+/* 実際の指のタップで switch が切り替わると、iOS が「コツッ」を鳴らす。
+   iOS 26.5 以降はコードから鳴らせないので、ここだけは本物のタップに乗せる。 */
+['btn-done', 'btn-haptic-test'].forEach(id => {
+  document.getElementById(id)?.addEventListener('click', e => {
+    if (!hapticOn) e.preventDefault();   // 既定動作を止めると切り替わらない＝鳴らない
+  }, true);
+});
+
 /* ---------- 設定（音・振動） ---------- */
 const togSound  = $('#set-sound');
 const togHaptic = $('#set-haptic');
@@ -636,20 +646,21 @@ function paintSettings() {
   togHaptic.classList.toggle('is-on', hapticOn);
   togHaptic.setAttribute('aria-checked', String(hapticOn));
   $('#set-note').textContent = Haptics.nativeVibrate
-    ? 'この端末は振動に対応しています。'
-    : 'iPhone は Safari に振動の機能が無いため、iOS 17.4 以降で限定的にしか動きません。'
-      + '「ためす」で確かめてください。鳴らないときは 設定 → サウンドと触覚 → システム触覚 がオンか、'
-      + 'ホーム画面に追加して起動すると鳴ることがあります。';
+    ? 'この端末は振動に対応しています。引っぱる途中も決定も振動します。'
+    : 'iPhone には Web ページから振動させる機能がありません。'
+      + 'iOS 26.5 以降は、指で直接タップしたときだけ OS の「コツッ」を借りられます。'
+      + '「ためす」と「これにする」は振動しますが、カードを引っぱっている最中は'
+      + 'どうやっても振動できません（その分は効果音で補っています）。'
+      + '鳴らないときは 設定 → サウンドと触覚 → システム触覚 を確認してください。';
   paintSound();
 }
 
 togSound.onclick  = () => { SFX.unlock(); soundOn  = !soundOn;  state.sound  = soundOn;  save(); paintSettings(); if (soundOn) SFX.tick(3); };
 togHaptic.onclick = () => { hapticOn = !hapticOn; state.haptic = hapticOn; save(); paintSettings(); if (hapticOn) Haptics.test(); };
 $('#btn-haptic-test').onclick = () => {
-  if (!hapticOn) { hapticOn = true; state.haptic = true; save(); paintSettings(); }
-  Haptics.test();
+  Haptics.test();          // Android はこちらで鳴る
   SFX.unlock(); SFX.thud();
-  toast('ブルッとしましたか？');
+  toast(hapticOn ? 'ブルッとしましたか？' : '振動がオフです');
 };
 
 $('#filters').addEventListener('click', e => {
