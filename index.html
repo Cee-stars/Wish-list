@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>きめるやつ</title>
-<meta name="claude:search" content="食べたいもの・買いたいものの候補をカードの山として扇状に表示し、左右スワイプで見比べて、選んだカードを下にスライドすると決定できる日本語のアプリ。決定すると紙吹雪つきの結果画面が出て記録に残る。候補の追加・編集、食べる／買うの絞り込み、きめた記録の一覧つき。意思決定アプリ、ランチ決め、お買い物メモ、ウィッシュリスト、カードデッキUIとも呼べる。">
+<meta name="claude:search" content="食べたいもの・買いたいものの候補をカードの山として扇状に表示し、左右スワイプで見比べて、選んだカードを下にスライドすると決定できる日本語のアプリ。決定すると紙吹雪つきの結果画面が出て記録に残る。候補の追加・編集、食べる／買うの絞り込み、きめた記録の一覧つき。設定で日本語と英語を切り替えられる。意思決定アプリ、ランチ決め、お買い物メモ、ウィッシュリスト、カードデッキUI、What should I eat app とも呼べる。">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/icon-192.png">
@@ -18,16 +18,16 @@
 <!-- ========== メイン: カードデッキ ========== -->
 <main id="deck-screen" class="screen is-active">
   <header class="topbar">
-    <button class="icon-btn" id="btn-history" aria-label="履歴">
+    <button class="icon-btn" id="btn-history" data-i18n-aria="a_history" aria-label="履歴">
       <svg viewBox="0 0 24 24"><path d="M12 7v5l3 2M3 12a9 9 0 1 0 2.5-6.2M3 4v4h4"/></svg>
     </button>
     <div class="filters" id="filters" role="tablist">
-      <button class="chip is-on" data-kind="all" role="tab">ぜんぶ</button>
-      <button class="chip" data-kind="eat" role="tab">食べる</button>
-      <button class="chip" data-kind="buy" role="tab">買う</button>
+      <button class="chip is-on" data-kind="all" role="tab" data-i18n="f_all">ぜんぶ</button>
+      <button class="chip" data-kind="eat" role="tab" data-i18n="f_eat">食べる</button>
+      <button class="chip" data-kind="buy" role="tab" data-i18n="f_buy">買う</button>
     </div>
-    <button class="icon-btn" id="btn-sound" aria-label="音のオン・オフ"></button>
-    <button class="icon-btn" id="btn-manage" aria-label="リストを編集">
+    <button class="icon-btn" id="btn-sound" data-i18n-aria="a_sound" aria-label="音のオン・オフ"></button>
+    <button class="icon-btn" id="btn-manage" data-i18n-aria="a_menu" aria-label="リストを編集">
       <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
     </button>
   </header>
@@ -43,8 +43,8 @@
     <div class="peek" id="peek" aria-hidden="true"><span></span></div>
 
     <div class="empty" id="empty" hidden>
-      <p>まだ候補がありません</p>
-      <button class="btn-primary" id="btn-empty-add">候補を追加する</button>
+      <p data-i18n="empty_msg">まだ候補がありません</p>
+      <button class="btn-primary" id="btn-empty-add" data-i18n="empty_add">候補を追加する</button>
     </div>
   </section>
 
@@ -57,7 +57,7 @@
   </div>
 
   <footer class="hint-bar">
-    <p class="hint" id="hint">下にスライドして決定</p>
+    <p class="hint" id="hint" data-i18n="hint">下にスライドして決定</p>
     <div class="dots" id="dots"></div>
   </footer>
 </main>
@@ -66,7 +66,7 @@
 <div id="activating" class="overlay" hidden>
   <div class="activating-inner">
     <div class="activating-icon">🎁</div>
-    <p class="activating-text">きみの「これ」を<br>決めています…</p>
+    <p class="activating-text" data-i18n="activating">きみの「これ」を<br>決めています…</p>
   </div>
   <div class="glow glow-bottom"></div>
 </div>
@@ -74,10 +74,10 @@
 <!-- ========== 結果 ========== -->
 <section id="result-screen" class="screen">
   <header class="topbar">
-    <button class="icon-btn" id="btn-result-close" aria-label="閉じる">
+    <button class="icon-btn" id="btn-result-close" data-i18n-aria="a_close" aria-label="閉じる">
       <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
-    <span class="topbar-label">きまり！</span>
+    <span class="topbar-label" data-i18n="result_label">きまり！</span>
     <span class="icon-btn is-ghost"></span>
   </header>
 
@@ -88,8 +88,8 @@
   </div>
 
   <div class="result-actions">
-    <label class="btn-primary" id="btn-done" for="haptic-switch" role="button" tabindex="0">これにする</label>
-    <button class="btn-ghost" id="btn-redo">やっぱりもう一回</button>
+    <label class="btn-primary" id="btn-done" for="haptic-switch" role="button" tabindex="0" data-i18n="done">これにする</label>
+    <button class="btn-ghost" id="btn-redo" data-i18n="redo">やっぱりもう一回</button>
   </div>
   <canvas id="confetti"></canvas>
 </section>
@@ -97,25 +97,32 @@
 <!-- ========== リスト編集 ========== -->
 <section id="manage-screen" class="screen">
   <header class="topbar">
-    <button class="icon-btn" id="btn-manage-close" aria-label="閉じる">
+    <button class="icon-btn" id="btn-manage-close" data-i18n-aria="a_close" aria-label="閉じる">
       <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
-    <span class="topbar-label">候補リスト</span>
-    <button class="icon-btn" id="btn-add" aria-label="追加">
+    <span class="topbar-label" data-i18n="list_label">候補リスト</span>
+    <button class="icon-btn" id="btn-add" data-i18n-aria="a_add" aria-label="追加">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     </button>
   </header>
   <div class="list" id="item-list">
     <div class="settings">
       <div class="set-row">
-        <span class="set-name">効果音</span>
+        <span class="set-name" data-i18n="s_sound">効果音</span>
         <button type="button" class="tog" id="set-sound" role="switch"><i></i></button>
       </div>
       <div class="set-row">
-        <span class="set-name">振動</span>
+        <span class="set-name" data-i18n="s_haptic">振動</span>
         <span class="set-right">
-          <label class="mini" id="btn-haptic-test" for="haptic-switch" role="button" tabindex="0">ためす</label>
+          <label class="mini" id="btn-haptic-test" for="haptic-switch" role="button" tabindex="0" data-i18n="s_try">ためす</label>
           <button type="button" class="tog" id="set-haptic" role="switch"><i></i></button>
+        </span>
+      </div>
+      <div class="set-row">
+        <span class="set-name" data-i18n="s_lang">言語</span>
+        <span class="seg seg-sm" id="set-lang">
+          <button type="button" class="seg-btn" data-lang="ja">日本語</button>
+          <button type="button" class="seg-btn" data-lang="en">English</button>
         </span>
       </div>
       <p class="set-note" id="set-note"></p>
@@ -127,11 +134,11 @@
 <!-- ========== 履歴 ========== -->
 <section id="history-screen" class="screen">
   <header class="topbar">
-    <button class="icon-btn" id="btn-history-close" aria-label="閉じる">
+    <button class="icon-btn" id="btn-history-close" data-i18n-aria="a_close" aria-label="閉じる">
       <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
-    <span class="topbar-label">きめた記録</span>
-    <button class="icon-btn" id="btn-history-clear" aria-label="全部消す">
+    <span class="topbar-label" data-i18n="history_label">きめた記録</span>
+    <button class="icon-btn" id="btn-history-clear" data-i18n-aria="a_clear" aria-label="全部消す">
       <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>
     </button>
   </header>
@@ -146,40 +153,40 @@
     <h3 class="sheet-title" id="sheet-title">候補を追加</h3>
 
     <div class="field">
-      <span>写真</span>
+      <span data-i18n="sheet_photo">写真</span>
       <button type="button" class="photo-pick" id="photo-pick">
         <span class="photo-pick-label" id="photo-pick-label">＋ 写真を選ぶ<small>動画みたいな見た目に自動で加工します</small></span>
       </button>
-      <button type="button" class="photo-clear" id="photo-clear" hidden>写真を削除</button>
+      <button type="button" class="photo-clear" id="photo-clear" hidden data-i18n="photo_clear">写真を削除</button>
       <input type="file" id="f-file" accept="image/*" hidden>
     </div>
 
     <label class="field">
-      <span>なに？</span>
-      <input type="text" id="f-name" maxlength="24" placeholder="ラーメン / 新しいスニーカー" required>
+      <span data-i18n="sheet_what">なに？</span>
+      <input type="text" id="f-name" maxlength="24" data-i18n-ph="ph_name" placeholder="ラーメン / 新しいスニーカー" required>
     </label>
 
     <div class="field">
-      <span>どっち？</span>
+      <span data-i18n="sheet_which">どっち？</span>
       <div class="seg" id="f-kind">
-        <button type="button" class="seg-btn is-on" data-kind="eat">🍽 食べる</button>
-        <button type="button" class="seg-btn" data-kind="buy">🛍 買う</button>
+        <button type="button" class="seg-btn is-on" data-kind="eat" data-i18n="seg_eat">🍽 食べる</button>
+        <button type="button" class="seg-btn" data-kind="buy" data-i18n="seg_buy">🛍 買う</button>
       </div>
     </div>
 
     <div class="field" id="emoji-field">
-      <span>絵文字（写真がないとき用）</span>
+      <span data-i18n="sheet_emoji">絵文字（写真がないとき用）</span>
       <div class="emoji-row" id="f-emoji"></div>
     </div>
 
     <label class="field">
-      <span>メモ・値段（任意）</span>
-      <input type="text" id="f-note" maxlength="28" placeholder="¥980 / 駅前の店">
+      <span data-i18n="sheet_note">メモ・値段（任意）</span>
+      <input type="text" id="f-note" maxlength="28" data-i18n-ph="ph_note" placeholder="¥980 / 駅前の店">
     </label>
 
     <div class="sheet-actions">
-      <button type="button" class="btn-ghost" id="btn-delete" hidden>削除</button>
-      <button type="submit" class="btn-primary">保存</button>
+      <button type="button" class="btn-ghost" id="btn-delete" hidden data-i18n="delete">削除</button>
+      <button type="submit" class="btn-primary" data-i18n="save">保存</button>
     </div>
   </form>
 </div>

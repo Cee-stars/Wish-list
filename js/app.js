@@ -18,13 +18,34 @@ const PALETTES = [
 const EMOJIS = ['🍜','🍣','🍛','🍝','🍔','🥟','🍕','🍱','☕','🍰','🧋','🥗',
                 '👟','📚','🎧','👕','💄','🪴','🎮','🛋','✨','🎁'];
 
+/* 最初から入っている候補。言語を切り替えると、手をつけていないものは
+   自動でもう一方の言い方に入れ替わる。 */
 const SEED = [
-  { name: 'ラーメン',       kind: 'eat', emoji: '🍜', note: '' },
-  { name: '寿司',           kind: 'eat', emoji: '🍣', note: 'ちょっと贅沢' },
-  { name: 'カレー',         kind: 'eat', emoji: '🍛', note: '' },
-  { name: 'スニーカー',     kind: 'buy', emoji: '👟', note: '¥12,000' },
-  { name: '気になってた本', kind: 'buy', emoji: '📚', note: '' },
+  { kind:'eat', emoji:'🍜', ja:['ラーメン', ''],            en:['Ramen', ''] },
+  { kind:'eat', emoji:'🍣', ja:['寿司', 'ちょっと贅沢'],     en:['Sushi', 'a bit of a splurge'] },
+  { kind:'eat', emoji:'🍛', ja:['カレー', ''],              en:['Curry', ''] },
+  { kind:'buy', emoji:'👟', ja:['スニーカー', '¥12,000'],    en:['Sneakers', '¥12,000'] },
+  { kind:'buy', emoji:'📚', ja:['気になってた本', ''],       en:['That book I keep seeing', ''] },
 ];
+const seedItems = () => SEED.map((x, i) => ({
+  id: uid() + i, kind: x.kind, emoji: x.emoji,
+  name: x[lang][0], note: x[lang][1],
+}));
+
+/* 言語を変えたとき、初期候補のままのものを入れ替える */
+function relabelSeeds(from, to) {
+  state.items.forEach(it => {
+    if (it.photo) return;
+    const hit = SEED.find(x => x[from][0] === it.name);
+    if (!hit) return;
+    if (it.note === hit[from][1]) it.note = hit[to][1];
+    it.name = hit[to][0];
+  });
+  state.history.forEach(h => {
+    const hit = SEED.find(x => x[from][0] === h.name);
+    if (hit && !h.photo) h.name = hit[to][0];
+  });
+}
 
 /* ============================================================
    振動（ハプティクス）
@@ -186,10 +207,117 @@ const FX = {
   ok   : ()  => { Haptics.ok();    SFX.ok(); },
 };
 
+
+/* ============================================================
+   ことば（日本語 / English）
+   英語は教科書ではなく、ふだんの会話で言う言い方にしてある。
+   ============================================================ */
+const I18N = {
+  ja: {
+    f_all:'ぜんぶ', f_eat:'食べる', f_buy:'買う',
+    k_eat:'食べる', k_buy:'買う',
+    a_history:'履歴', a_sound:'音のオン・オフ', a_menu:'リストを編集',
+    a_close:'閉じる', a_add:'追加', a_clear:'全部消す', a_edit:'このカードを編集',
+    title_all:'今日は<br>どれにする？',
+    title_eat:'今日は<br>なに食べる？',
+    title_buy:'今日は<br>どれを買う？',
+    title_hot:'はなして<br>決定！',
+    hint:'下にスライドして決定', hint_hot:'はなすと決まります',
+    activating:'きみの「これ」を<br>決めています…',
+    result_label:'きまり！', done:'これにする', redo:'やっぱりもう一回',
+    sub_eat:'これを食べよう。', sub_buy:'これを買おう。',
+    empty_msg:'まだ候補がありません', empty_add:'候補を追加する',
+    list_label:'候補リスト', history_label:'きめた記録',
+    list_empty:'右上の ＋ から候補を追加してください',
+    hist_empty:'まだ記録はありません',
+    row_edit:'タップして編集',
+    s_sound:'効果音', s_haptic:'振動', s_try:'ためす', s_lang:'言語',
+    sheet_add:'候補を追加', sheet_edit:'候補を編集',
+    sheet_photo:'写真', sheet_what:'なに？', sheet_which:'どっち？',
+    sheet_emoji:'絵文字（写真がないとき用）', sheet_note:'メモ・値段（任意）',
+    seg_eat:'🍽 食べる', seg_buy:'🛍 買う',
+    save:'保存', delete:'削除',
+    ph_name:'ラーメン / 新しいスニーカー', ph_note:'¥980 / 駅前の店',
+    photo_pick:'＋ 写真を選ぶ<small>動画みたいな見た目に自動で加工します</small>',
+    photo_change:'写真を変える', photo_clear:'写真を削除',
+    t_decided:'「%s」に決定！', t_added:'「%s」を追加しました',
+    t_saved:'保存しました', t_deleted:'削除しました', t_cleared:'記録を消しました',
+    t_sound_on:'音をオンにしました', t_sound_off:'音をオフにしました',
+    t_feel:'ブルッとしましたか？', t_haptic_off:'振動がオフです',
+    t_quota:'保存できませんでした。写真の枚数を減らしてください',
+    t_badphoto:'この写真は読み込めませんでした',
+    note_native:'この端末は振動に対応しています。引っぱる途中も決定も振動します。',
+    note_ios:'iPhone には Web ページから振動させる機能がありません。'
+      + 'iOS 26.5 以降は、指で直接タップしたときだけ OS の「コツッ」を借りられます。'
+      + '「ためす」と「これにする」は振動しますが、カードを引っぱっている最中は'
+      + 'どうやっても振動できません（その分は効果音で補っています）。'
+      + '鳴らないときは 設定 → サウンドと触覚 → システム触覚 を確認してください。',
+    quips:['どれを選んでも正解','迷ったら、えいやで決める','考えすぎなくていい',
+           '今日の気分を信じる','そういう日もある','決めたらもう迷わない'],
+  },
+  en: {
+    f_all:'All', f_eat:'Eat', f_buy:'Buy',
+    k_eat:'Eat', k_buy:'Buy',
+    a_history:'History', a_sound:'Sound on or off', a_menu:'Your list',
+    a_close:'Close', a_add:'Add', a_clear:'Clear everything', a_edit:'Edit this card',
+    title_all:"So… what's<br>it gonna be?",
+    title_eat:'What are you<br>in the mood for?',
+    title_buy:'Which one are<br>you getting?',
+    title_hot:'Let go to<br>lock it in!',
+    hint:'Drag down to pick', hint_hot:"Let go and it's yours",
+    activating:'Making up<br>your mind…',
+    result_label:"That's the one!", done:'Go with this', redo:'Eh, let me try again',
+    sub_eat:'Go eat it.', sub_buy:'Go get it.',
+    empty_msg:'Nothing on your list yet', empty_add:'Add something',
+    list_label:'Your list', history_label:'What you picked',
+    list_empty:'Tap ＋ up top to add something',
+    hist_empty:'Nothing here yet',
+    row_edit:'Tap to edit',
+    s_sound:'Sound', s_haptic:'Vibration', s_try:'Try it', s_lang:'Language',
+    sheet_add:'Add something', sheet_edit:'Edit this',
+    sheet_photo:'Photo', sheet_what:'What is it?', sheet_which:'Eat or buy?',
+    sheet_emoji:"Emoji (used if there's no photo)", sheet_note:'Note or price (optional)',
+    seg_eat:'🍽 Eat', seg_buy:'🛍 Buy',
+    save:'Save', delete:'Delete',
+    ph_name:'Ramen / new sneakers', ph_note:'$12 / the place by the station',
+    photo_pick:"+ Pick a photo<small>We'll style it to match the cards</small>",
+    photo_change:'Change photo', photo_clear:'Remove photo',
+    t_decided:'%s it is!', t_added:'Added “%s”',
+    t_saved:'Saved', t_deleted:'Gone', t_cleared:'All cleared',
+    t_sound_on:'Sound on', t_sound_off:'Sound off',
+    t_feel:'Feel that?', t_haptic_off:'Vibration is off',
+    t_quota:"Couldn't save — too many photos. Try deleting a few.",
+    t_badphoto:"Couldn't read that photo",
+    note_native:"This phone can vibrate, so you'll feel it while you pull and when you pick.",
+    note_ios:"iPhones can't vibrate from a web page. Since iOS 26.5 the only buzz left is when "
+      + 'you tap something directly, so “Try it” and “Go with this” buzz, but pulling a card '
+      + "can't — the sound makes up for it. If you feel nothing at all, check "
+      + 'Settings → Sounds & Haptics → System Haptics.',
+    quips:["You can't go wrong", 'When in doubt, just go for it', "Don't overthink it",
+           'Trust your gut', 'Some days are just like that', "Pick it and don't look back"],
+  },
+};
+
+let lang = 'ja';
+const t  = k => (I18N[lang] || I18N.ja)[k] ?? I18N.ja[k] ?? k;
+const tf = (k, v) => t(k).replace('%s', v);
+
+function applyStaticText() {
+  document.documentElement.lang = lang;
+  $$('[data-i18n]').forEach(el => {
+    const v = t(el.dataset.i18n);
+    if (v.includes('<')) el.innerHTML = v; else el.textContent = v;
+  });
+  $$('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+  $$('[data-i18n-aria]').forEach(el => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
+}
+
 /* ============================================================
    状態
    ============================================================ */
+lang = /^ja/i.test(navigator.language || '') ? 'ja' : 'en';
 let state = load();
+lang = state.lang || lang;
 let soundOn = state.sound !== false;
 let hapticOn = state.haptic !== false;
 let filter = 'all';
@@ -204,14 +332,14 @@ function load() {
     const raw = JSON.parse(localStorage.getItem(KEY));
     if (raw && Array.isArray(raw.items)) return raw;
   } catch (_) {}
-  return { items: SEED.map((s, i) => ({ id: uid() + i, ...s })), history: [], sound: true, haptic: true };
+  return { items: seedItems(), history: [], sound: true, haptic: true, lang };
 }
 function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
     return true;
   } catch (e) {
-    toast('保存できませんでした。写真の枚数を減らしてください');
+    toast(t('t_quota'));
     return false;
   }
 }
@@ -219,7 +347,7 @@ function uid() { return Math.random().toString(36).slice(2, 9); }
 
 const visible = () => state.items.filter(it => filter === 'all' || it.kind === filter);
 const paletteOf = it => it.tone || PALETTES[[...it.id].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTES.length];
-const kindLabel = k => (k === 'eat' ? '食べる' : '買う');
+const kindLabel = k => t(k === 'eat' ? 'k_eat' : 'k_buy');
 
 /* ============================================================
    写真を「動画みたいな見た目」に自動加工する
@@ -310,9 +438,7 @@ let cardEls = [];
 let slotEl  = null;
 
 function titleText() {
-  return filter === 'buy' ? '今日は<br>どれを買う？'
-       : filter === 'eat' ? '今日は<br>なに食べる？'
-       : '今日は<br>どれにする？';
+  return t(filter === 'buy' ? 'title_buy' : filter === 'eat' ? 'title_eat' : 'title_all');
 }
 
 function renderDeck() {
@@ -337,7 +463,7 @@ function renderDeck() {
     el.dataset.i = i;
     el.innerHTML =
       `<span class="card-kind">${kindLabel(item.kind)}</span>
-       <button type="button" class="card-edit" aria-label="このカードを編集">
+       <button type="button" class="card-edit" aria-label="${t('a_edit')}">
          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3z"/></svg>
        </button>
        ${item.photo ? '' : `<div class="card-emoji">${item.emoji || '✨'}</div>`}
@@ -507,8 +633,8 @@ function setPulling(on) {
 function setHot(on) {
   dropzone.classList.toggle('is-hot', on);
   headTitle.classList.toggle('is-hot', on);
-  headTitle.innerHTML = on ? 'はなして<br>決定！' : titleText();
-  hint.textContent = on ? 'はなすと決まります' : '下にスライドして決定';
+  headTitle.innerHTML = on ? t('title_hot') : titleText();
+  hint.textContent = t(on ? 'hint_hot' : 'hint');
 }
 
 function endDrag(e) {
@@ -590,7 +716,7 @@ function showResult() {
     : `<div class="e">${pending.emoji || '✨'}</div><div class="k">${kindLabel(pending.kind)}</div>`;
   $('#result-title').textContent = pending.name;
   $('#result-sub').textContent = pending.note
-    || (pending.kind === 'eat' ? 'これを食べよう。' : 'これを買おう。');
+    || t(pending.kind === 'eat' ? 'sub_eat' : 'sub_buy');
   show('result-screen');
   SFX.sparkle();
   confetti();
@@ -654,7 +780,7 @@ $('#btn-done').onclick = () => {
   });
   state.history = state.history.slice(0, 60);
   save();
-  toast(`「${pending.name}」に決定！`);
+  toast(tf('t_decided', pending.name));
   backToDeck();
 };
 
@@ -673,8 +799,8 @@ btnSound.onclick = () => {
   save();
   paintSound();
   paintSettings();
-  if (soundOn) { SFX.tick(3); toast('音をオンにしました'); }
-  else toast('音をオフにしました');
+  if (soundOn) { SFX.tick(3); toast(t('t_sound_on')); }
+  else toast(t('t_sound_off'));
 };
 paintSound();
 
@@ -695,22 +821,40 @@ function paintSettings() {
   togSound.setAttribute('aria-checked', String(soundOn));
   togHaptic.classList.toggle('is-on', hapticOn);
   togHaptic.setAttribute('aria-checked', String(hapticOn));
+  paintLang();
   $('#set-note').textContent = Haptics.nativeVibrate
-    ? 'この端末は振動に対応しています。引っぱる途中も決定も振動します。'
-    : 'iPhone には Web ページから振動させる機能がありません。'
-      + 'iOS 26.5 以降は、指で直接タップしたときだけ OS の「コツッ」を借りられます。'
-      + '「ためす」と「これにする」は振動しますが、カードを引っぱっている最中は'
-      + 'どうやっても振動できません（その分は効果音で補っています）。'
-      + '鳴らないときは 設定 → サウンドと触覚 → システム触覚 を確認してください。';
+    ? t('note_native') : t('note_ios');
   paintSound();
 }
 
 togSound.onclick  = () => { SFX.unlock(); soundOn  = !soundOn;  state.sound  = soundOn;  save(); paintSettings(); if (soundOn) SFX.tick(3); };
 togHaptic.onclick = () => { hapticOn = !hapticOn; state.haptic = hapticOn; save(); paintSettings(); if (hapticOn) Haptics.test(); };
+const segLang = $('#set-lang');
+function paintLang() {
+  $$('.seg-btn', segLang).forEach(b => b.classList.toggle('is-on', b.dataset.lang === lang));
+}
+segLang.addEventListener('click', e => {
+  const b = e.target.closest('.seg-btn');
+  if (!b || b.dataset.lang === lang) return;
+  const from = lang;
+  lang = b.dataset.lang;
+  state.lang = lang;
+  relabelSeeds(from, lang);
+  save();
+  applyStaticText();
+  paintLang();
+  paintSettings();
+  renderList();
+  renderHistory();
+  quipEl.textContent = quips()[quipIdx] || quips()[0];
+  renderDeck();
+  FX.light();
+});
+
 $('#btn-haptic-test').onclick = () => {
   Haptics.test();          // Android はこちらで鳴る
   SFX.unlock(); SFX.thud();
-  toast(hapticOn ? 'ブルッとしましたか？' : '振動がオフです');
+  toast(t(hapticOn ? 't_feel' : 't_haptic_off'));
 };
 
 $('#filters').addEventListener('click', e => {
@@ -733,7 +877,7 @@ $('#btn-empty-add').onclick = () => { renderList(); paintSettings(); show('manag
 function renderList() {
   const box = $('#item-rows');
   if (!state.items.length) {
-    box.innerHTML = '<p class="list-empty">右上の ＋ から候補を追加してください</p>';
+    box.innerHTML = `<p class="list-empty">${t('list_empty')}</p>`;
     return;
   }
   box.innerHTML = '';
@@ -747,7 +891,7 @@ function renderList() {
        <div class="row-main"><div class="row-name"></div><div class="row-sub"></div></div>
        <span class="row-tag">${kindLabel(it.kind)}</span>`;
     $('.row-name', row).textContent = it.name;
-    $('.row-sub', row).textContent = it.note || 'タップして編集';
+    $('.row-sub', row).textContent = it.note || t('row_edit');
     row.onclick = () => openSheet(it.id);
     box.appendChild(row);
   });
@@ -787,7 +931,7 @@ fileInput.addEventListener('change', async () => {
   try {
     draftPhoto = await processPhoto(file);
   } catch (_) {
-    toast('この写真は読み込めませんでした');
+    toast(t('t_badphoto'));
   } finally {
     box.classList.remove('is-busy');
     paintPhotoField();
@@ -799,8 +943,7 @@ function paintPhotoField() {
   box.classList.toggle('has-photo', !!draftPhoto);
   box.style.backgroundImage = draftPhoto ? `url(${draftPhoto.photo})` : '';
   $('#photo-pick-label').innerHTML = draftPhoto
-    ? '写真を変える'
-    : '＋ 写真を選ぶ<small>動画みたいな見た目に自動で加工します</small>';
+    ? t('photo_change') : t('photo_pick');
   $('#photo-clear').hidden = !draftPhoto;
   $('#emoji-field').hidden = !!draftPhoto;
 }
@@ -809,7 +952,7 @@ function openSheet(id, from = 'list') {
   editingId = id;
   sheetFrom = from;
   const it = id ? state.items.find(x => x.id === id) : null;
-  $('#sheet-title').textContent = it ? '候補を編集' : '候補を追加';
+  $('#sheet-title').textContent = t(it ? 'sheet_edit' : 'sheet_add');
   $('#f-name').value = it?.name || '';
   $('#f-note').value = it?.note || '';
   pickedKind  = it?.kind  || 'eat';
@@ -839,13 +982,13 @@ $('#sheet-form').addEventListener('submit', e => {
   else Object.assign(state.items.find(x => x.id === editingId), data);
   if (!save()) { state = JSON.parse(snapshot); soundOn = state.sound !== false; afterSheet(); return; }
   closeSheet(); afterSheet();
-  toast(adding ? `「${name}」を追加しました` : '保存しました');
+  toast(adding ? tf('t_added', name) : t('t_saved'));
 });
 
 $('#btn-delete').onclick = () => {
   state.items = state.items.filter(x => x.id !== editingId);
   save(); const from = sheetFrom; closeSheet(); sheetFrom = from; afterSheet();
-  toast('削除しました');
+  toast(t('t_deleted'));
 };
 
 /* ============================================================
@@ -855,13 +998,13 @@ $('#btn-history').onclick = () => { renderHistory(); show('history-screen'); };
 $('#btn-history-close').onclick = backToDeck;
 $('#btn-history-clear').onclick = () => {
   if (!state.history.length) return;
-  state.history = []; save(); renderHistory(); toast('記録を消しました');
+  state.history = []; save(); renderHistory(); toast(t('t_cleared'));
 };
 
 function renderHistory() {
   const box = $('#history-list');
   if (!state.history.length) {
-    box.innerHTML = '<p class="list-empty">まだ記録はありません</p>';
+    box.innerHTML = `<p class="list-empty">${t('hist_empty')}</p>`;
     return;
   }
   box.innerHTML = '';
@@ -874,7 +1017,7 @@ function renderHistory() {
       `${h.photo ? `<span class="row-thumb" style="background-image:url(${h.photo})"></span>`
                  : `<span class="row-e">${h.emoji || '✨'}</span>`}
        <div class="row-main"><div class="row-name"></div>
-         <div class="row-sub">${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</div>
+         <div class="row-sub">${fmtDate(d)}</div>
        </div>
        <span class="row-tag">${kindLabel(h.kind)}</span>`;
     $('.row-name', row).textContent = h.name;
@@ -886,14 +1029,7 @@ function renderHistory() {
    ひょっこり出るキャラと、入れ替わる一言
    ============================================================ */
 const PEEKS = ['🐥','🐸','🐙','🦊','🐼','👻','🐧','🦉','🐰','🍀'];
-const QUIPS = [
-  'どれを選んでも正解',
-  '迷ったら、えいやで決める',
-  '考えすぎなくていい',
-  '今日の気分を信じる',
-  'そういう日もある',
-  '決めたらもう迷わない',
-];
+const quips = () => t('quips');
 
 const peekEl = $('#peek');
 const quipEl = $('#quip');
@@ -925,11 +1061,12 @@ function schedulePeek() {
 function nextQuip() {
   if (!quipEl) return;
   let i;
-  do { i = (Math.random() * QUIPS.length) | 0; } while (QUIPS.length > 1 && i === quipIdx);
+  const list = quips();
+  do { i = (Math.random() * list.length) | 0; } while (list.length > 1 && i === quipIdx);
   quipIdx = i;
   quipEl.classList.add('is-fading');
   setTimeout(() => {
-    quipEl.textContent = QUIPS[quipIdx];
+    quipEl.textContent = quips()[quipIdx];
     quipEl.classList.remove('is-fading');
   }, 450);
 }
@@ -942,6 +1079,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') schedulePeek();
   else clearTimeout(peekTimer);
 });
+
+function fmtDate(d) {
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  return lang === 'ja'
+    ? `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`
+    : `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${hm}`;
+}
 
 /* ---------- トースト ---------- */
 let toastTimer;
@@ -962,9 +1106,10 @@ window.addEventListener('keydown', e => {
 });
 
 /* ---------- 起動 ---------- */
+applyStaticText();
 paintSettings();
 renderDeck();
-quipEl.textContent = QUIPS[quipIdx = (Math.random() * QUIPS.length) | 0];
+quipEl.textContent = quips()[quipIdx = (Math.random() * quips().length) | 0];
 scheduleQuip();
 schedulePeek();
 })();
