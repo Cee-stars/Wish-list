@@ -103,7 +103,23 @@
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     </button>
   </header>
-  <div class="list" id="item-list"></div>
+  <div class="list" id="item-list">
+    <div class="settings">
+      <div class="set-row">
+        <span class="set-name">効果音</span>
+        <button type="button" class="tog" id="set-sound" role="switch"><i></i></button>
+      </div>
+      <div class="set-row">
+        <span class="set-name">振動</span>
+        <span class="set-right">
+          <button type="button" class="mini" id="btn-haptic-test">ためす</button>
+          <button type="button" class="tog" id="set-haptic" role="switch"><i></i></button>
+        </span>
+      </div>
+      <p class="set-note" id="set-note"></p>
+    </div>
+    <div id="item-rows"></div>
+  </div>
 </section>
 
 <!-- ========== 履歴 ========== -->

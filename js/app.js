@@ -33,39 +33,50 @@ const SEED = [
    ============================================================ */
 const Haptics = (() => {
   const canVibrate = typeof navigator.vibrate === 'function';
-  const canSwitch  = 'switch' in document.createElement('input');
-  let label = null, last = 0;
+  let label = null, input = null, last = 0;
 
-  function ensure() {
-    if (label || !canSwitch) return;
-    const input = document.createElement('input');
+  /* iOS 17.4+ の switch は、切り替わるときに OS のハプティクスが鳴る。
+     これを借りる。画面外や display:none だと鳴らないことがあるので、
+     1px で実際に描画しておく。 */
+  function build() {
+    if (label) return;
+    input = document.createElement('input');
     input.type = 'checkbox';
     input.setAttribute('switch', '');
     input.id = 'haptic-switch';
-    const l = document.createElement('label');
-    l.htmlFor = input.id;
-    const hide = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
-    input.style.cssText = hide; l.style.cssText = hide;
-    document.body.append(input, l);
-    label = l;
+    input.tabIndex = -1;
+    label = document.createElement('label');
+    label.htmlFor = input.id;
+    const css = 'position:fixed;right:0;bottom:0;width:1px;height:1px;' +
+                'opacity:.001;pointer-events:none;z-index:-1;margin:0;padding:0;border:0';
+    input.style.cssText = css;
+    label.style.cssText = css;
+    document.body.append(input, label);
   }
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', build);
+  else build();
 
-  function fire(pattern, taps = 1) {
+  /* pattern: Vibration API 用 / taps: iOS で何回コツッとさせるか */
+  function fire(pattern, taps = 1, gap = 110) {
+    if (!hapticOn) return;
     const now = performance.now();
-    if (now - last < 26) return;
+    if (now - last < 40) return;
     last = now;
     if (canVibrate) { try { navigator.vibrate(pattern); } catch (_) {} return; }
-    ensure();
+    build();
     if (!label) return;
-    for (let i = 0; i < Math.min(taps, 3); i++) setTimeout(() => label.click(), i * 65);
+    for (let i = 0; i < Math.min(taps, 4); i++) setTimeout(() => {
+      try { label.click(); } catch (_) {}
+    }, i * gap);
   }
 
   return {
-    tick : () => fire(6),                           // 引っぱり中の刻み
-    light: () => fire(4),
-    thud : () => fire([0, 20, 55, 14], 2),          // しきい値を超えた瞬間
-    ok   : () => fire([0, 16, 45, 24, 40, 46], 3),  // 決定
-    available: canVibrate || canSwitch,
+    tick : () => fire(7),
+    light: () => fire(5),
+    thud : () => { last = 0; fire([0, 22, 55, 16], 2, 90); },
+    ok   : () => { last = 0; fire([0, 18, 45, 26, 40, 48], 3, 120); },
+    test : () => { last = 0; fire([0, 30, 80, 30, 80, 60], 4, 150); },
+    nativeVibrate: canVibrate,
   };
 })();
 
@@ -178,6 +189,7 @@ const FX = {
    ============================================================ */
 let state = load();
 let soundOn = state.sound !== false;
+let hapticOn = state.haptic !== false;
 let filter = 'all';
 let index = 0;
 let pending = null;
@@ -190,7 +202,7 @@ function load() {
     const raw = JSON.parse(localStorage.getItem(KEY));
     if (raw && Array.isArray(raw.items)) return raw;
   } catch (_) {}
-  return { items: SEED.map((s, i) => ({ id: uid() + i, ...s })), history: [], sound: true };
+  return { items: SEED.map((s, i) => ({ id: uid() + i, ...s })), history: [], sound: true, haptic: true };
 }
 function save() {
   try {
@@ -608,10 +620,37 @@ btnSound.onclick = () => {
   state.sound = soundOn;
   save();
   paintSound();
+  paintSettings();
   if (soundOn) { SFX.tick(3); toast('音をオンにしました'); }
   else toast('音をオフにしました');
 };
 paintSound();
+
+/* ---------- 設定（音・振動） ---------- */
+const togSound  = $('#set-sound');
+const togHaptic = $('#set-haptic');
+
+function paintSettings() {
+  togSound.classList.toggle('is-on', soundOn);
+  togSound.setAttribute('aria-checked', String(soundOn));
+  togHaptic.classList.toggle('is-on', hapticOn);
+  togHaptic.setAttribute('aria-checked', String(hapticOn));
+  $('#set-note').textContent = Haptics.nativeVibrate
+    ? 'この端末は振動に対応しています。'
+    : 'iPhone は Safari に振動の機能が無いため、iOS 17.4 以降で限定的にしか動きません。'
+      + '「ためす」で確かめてください。鳴らないときは 設定 → サウンドと触覚 → システム触覚 がオンか、'
+      + 'ホーム画面に追加して起動すると鳴ることがあります。';
+  paintSound();
+}
+
+togSound.onclick  = () => { SFX.unlock(); soundOn  = !soundOn;  state.sound  = soundOn;  save(); paintSettings(); if (soundOn) SFX.tick(3); };
+togHaptic.onclick = () => { hapticOn = !hapticOn; state.haptic = hapticOn; save(); paintSettings(); if (hapticOn) Haptics.test(); };
+$('#btn-haptic-test').onclick = () => {
+  if (!hapticOn) { hapticOn = true; state.haptic = true; save(); paintSettings(); }
+  Haptics.test();
+  SFX.unlock(); SFX.thud();
+  toast('ブルッとしましたか？');
+};
 
 $('#filters').addEventListener('click', e => {
   const b = e.target.closest('.chip');
@@ -625,13 +664,13 @@ $('#filters').addEventListener('click', e => {
 /* ============================================================
    候補リスト
    ============================================================ */
-$('#btn-manage').onclick = () => { renderList(); show('manage-screen'); };
+$('#btn-manage').onclick = () => { renderList(); paintSettings(); show('manage-screen'); };
 $('#btn-manage-close').onclick = backToDeck;
 $('#btn-add').onclick = () => openSheet(null);
-$('#btn-empty-add').onclick = () => { renderList(); show('manage-screen'); openSheet(null); };
+$('#btn-empty-add').onclick = () => { renderList(); paintSettings(); show('manage-screen'); openSheet(null, 'list'); };
 
 function renderList() {
-  const box = $('#item-list');
+  const box = $('#item-rows');
   if (!state.items.length) {
     box.innerHTML = '<p class="list-empty">右上の ＋ から候補を追加してください</p>';
     return;
@@ -801,5 +840,6 @@ window.addEventListener('keydown', e => {
 });
 
 /* ---------- 起動 ---------- */
+paintSettings();
 renderDeck();
 })();
