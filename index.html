@@ -126,6 +126,15 @@
     <div class="sheet-grip"></div>
     <h3 class="sheet-title" id="sheet-title">候補を追加</h3>
 
+    <div class="field">
+      <span>写真</span>
+      <button type="button" class="photo-pick" id="photo-pick">
+        <span class="photo-pick-label" id="photo-pick-label">＋ 写真を選ぶ<small>動画みたいな見た目に自動で加工します</small></span>
+      </button>
+      <button type="button" class="photo-clear" id="photo-clear" hidden>写真を削除</button>
+      <input type="file" id="f-file" accept="image/*" hidden>
+    </div>
+
     <label class="field">
       <span>なに？</span>
       <input type="text" id="f-name" maxlength="24" placeholder="ラーメン / 新しいスニーカー" required>
@@ -139,8 +148,8 @@
       </div>
     </div>
 
-    <div class="field">
-      <span>絵文字</span>
+    <div class="field" id="emoji-field">
+      <span>絵文字（写真がないとき用）</span>
       <div class="emoji-row" id="f-emoji"></div>
     </div>
 

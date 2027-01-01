@@ -1,6 +1,6 @@
 /* ============================================================
    きめるやつ — 下にスライドして「これにする」を決めるアプリ
-   データは端末の localStorage にだけ保存されます。
+   データ（写真を含む）は端末の localStorage にだけ保存されます。
    ============================================================ */
 (() => {
 'use strict';
@@ -9,7 +9,7 @@ const KEY = 'kimeru.v1';
 const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-/* ---------- カードの色パレット ---------- */
+/* 写真がないカード用のパステル */
 const PALETTES = [
   ['#BFE3E0', '#8CC7C1'], ['#FFD9A0', '#F7B36B'], ['#E7C9F2', '#C49BDC'],
   ['#FFC9C2', '#F29389'], ['#D8E8A8', '#AFCE74'], ['#C6D7F7', '#97B3EC'],
@@ -18,54 +18,182 @@ const PALETTES = [
 const EMOJIS = ['🍜','🍣','🍛','🍝','🍔','🥟','🍕','🍱','☕','🍰','🧋','🥗',
                 '👟','📚','🎧','👕','💄','🪴','🎮','🛋','✨','🎁'];
 
-/* ---------- 初期データ ---------- */
 const SEED = [
   { name: 'ラーメン',       kind: 'eat', emoji: '🍜', note: '' },
   { name: '寿司',           kind: 'eat', emoji: '🍣', note: 'ちょっと贅沢' },
   { name: 'カレー',         kind: 'eat', emoji: '🍛', note: '' },
-  { name: 'ハンバーガー',   kind: 'eat', emoji: '🍔', note: '' },
-  { name: 'パスタ',         kind: 'eat', emoji: '🍝', note: '' },
   { name: 'スニーカー',     kind: 'buy', emoji: '👟', note: '¥12,000' },
   { name: '気になってた本', kind: 'buy', emoji: '📚', note: '' },
-  { name: 'ヘッドホン',     kind: 'buy', emoji: '🎧', note: 'ボーナスで' },
 ];
 
-/* ---------- 状態 ---------- */
+/* ============================================================
+   振動（ハプティクス）
+   - Android / Chrome: Vibration API
+   - iOS 17.4+: switch トグルのハプティクスを借りる回避策
+   ============================================================ */
+const Haptics = (() => {
+  const canVibrate = typeof navigator.vibrate === 'function';
+  const canSwitch  = 'switch' in document.createElement('input');
+  let label = null, last = 0;
+
+  function ensure() {
+    if (label || !canSwitch) return;
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('switch', '');
+    input.id = 'haptic-switch';
+    const l = document.createElement('label');
+    l.htmlFor = input.id;
+    const hide = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    input.style.cssText = hide; l.style.cssText = hide;
+    document.body.append(input, l);
+    label = l;
+  }
+
+  function fire(pattern, taps = 1) {
+    const now = performance.now();
+    if (now - last < 26) return;
+    last = now;
+    if (canVibrate) { try { navigator.vibrate(pattern); } catch (_) {} return; }
+    ensure();
+    if (!label) return;
+    for (let i = 0; i < Math.min(taps, 3); i++) setTimeout(() => label.click(), i * 65);
+  }
+
+  return {
+    tick : () => fire(6),                           // 引っぱり中の刻み
+    light: () => fire(4),
+    thud : () => fire([0, 20, 55, 14], 2),          // しきい値を超えた瞬間
+    ok   : () => fire([0, 16, 45, 24, 40, 46], 3),  // 決定
+    available: canVibrate || canSwitch,
+  };
+})();
+
+/* ============================================================
+   状態
+   ============================================================ */
 let state = load();
 let filter = 'all';
-let index  = 0;            // 表示中のカード（絞り込み後の配列のindex）
-let pending = null;        // 結果画面に出している候補
+let index = 0;
+let pending = null;
 let editingId = null;
+let draftPhoto = null;   // 編集シートで選択中の写真 {photo, tone}
 
 function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY));
     if (raw && Array.isArray(raw.items)) return raw;
   } catch (_) {}
-  return {
-    items: SEED.map((s, i) => ({ id: uid() + i, ...s })),
-    history: [],
-  };
+  return { items: SEED.map((s, i) => ({ id: uid() + i, ...s })), history: [] };
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (_) {}
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch (e) {
+    toast('保存できませんでした。写真の枚数を減らしてください');
+    return false;
+  }
 }
 function uid() { return Math.random().toString(36).slice(2, 9); }
 
 const visible = () => state.items.filter(it => filter === 'all' || it.kind === filter);
-const paletteOf = it => PALETTES[[...it.id].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTES.length];
+const paletteOf = it => it.tone || PALETTES[[...it.id].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTES.length];
 const kindLabel = k => (k === 'eat' ? '食べる' : '買う');
+
+/* ============================================================
+   写真を「動画みたいな見た目」に自動加工する
+   ============================================================ */
+const PW = 420, PH = 588;            // カードと同じ 5:7
+
+function loadImage(src) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error('decode'));
+    img.src = src;
+  });
+}
+
+async function processPhoto(file) {
+  const url = URL.createObjectURL(file);
+  let img;
+  try { img = await loadImage(url); }
+  finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+
+  const cv = document.createElement('canvas');
+  cv.width = PW; cv.height = PH;
+  const x = cv.getContext('2d');
+
+  // 1. カードの形に中央トリミング（cover）＋ 彩度とコントラストを少し上げる
+  const s = Math.max(PW / img.width, PH / img.height);
+  const w = img.width * s, h = img.height * s;
+  try { x.filter = 'saturate(1.18) contrast(1.08) brightness(.95)'; } catch (_) {}
+  x.drawImage(img, (PW - w) / 2, (PH - h) / 2, w, h);
+  x.filter = 'none';
+
+  // 2. 代表色を拾う（フチの光と結果画面の背景に使う）
+  const tone = toneOf(x);
+
+  // 3. 暖色グレーディング（どんな写真も同じトーンに揃える）
+  x.globalCompositeOperation = 'soft-light';
+  x.fillStyle = 'rgba(255,168,60,.42)';
+  x.fillRect(0, 0, PW, PH);
+  x.globalCompositeOperation = 'source-over';
+
+  // 4. 上下の暗がり（文字を乗せるため）
+  const top = x.createLinearGradient(0, 0, 0, PH * .34);
+  top.addColorStop(0, 'rgba(10,7,4,.5)'); top.addColorStop(1, 'rgba(10,7,4,0)');
+  x.fillStyle = top; x.fillRect(0, 0, PW, PH * .34);
+
+  const bottom = x.createLinearGradient(0, PH * .34, 0, PH);
+  bottom.addColorStop(0, 'rgba(10,7,4,0)');
+  bottom.addColorStop(.62, 'rgba(10,7,4,.52)');
+  bottom.addColorStop(1, 'rgba(10,7,4,.88)');
+  x.fillStyle = bottom; x.fillRect(0, PH * .34, PW, PH * .66);
+
+  // 5. まわりを少し落とす（ビネット）
+  const vig = x.createRadialGradient(PW / 2, PH / 2, PH * .24, PW / 2, PH / 2, PH * .74);
+  vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,.42)');
+  x.fillStyle = vig; x.fillRect(0, 0, PW, PH);
+
+  return { photo: cv.toDataURL('image/jpeg', .72), tone };
+}
+
+/* 平均色から、明るめ・暗めの2色を作る */
+function toneOf(ctx) {
+  let r = 0, g = 0, b = 0, n = 0;
+  try {
+    const d = ctx.getImageData(0, 0, PW, PH).data;
+    for (let i = 0; i < d.length; i += 4 * 97) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+  } catch (_) { return null; }
+  if (!n) return null;
+  r /= n; g /= n; b /= n;
+  const mul = (v, amt) => Math.max(0, Math.min(255, Math.round(v * amt)));
+  const hex = (...c) => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+  return [
+    hex(mul(r, 1.25), mul(g, 1.12), mul(b, .98)),
+    hex(mul(r, .72),  mul(g, .64),  mul(b, .6)),
+  ];
+}
 
 /* ============================================================
    デッキ描画
    ============================================================ */
-const fan      = $('#fan');
-const stage    = $('#stage');
-const dropzone = $('#dropzone');
-const hint     = $('#hint');
-const dotsBox  = $('#dots');
+const fan       = $('#fan');
+const stage     = $('#stage');
+const dropzone  = $('#dropzone');
+const hint      = $('#hint');
+const headTitle = $('#head-title');
+const dotsBox   = $('#dots');
 let cardEls = [];
 let slotEl  = null;
+
+function titleText() {
+  return filter === 'buy' ? '今日は<br>どれを買う？'
+       : filter === 'eat' ? '今日は<br>なに食べる？'
+       : '今日は<br>どれにする？';
+}
 
 function renderDeck() {
   const list = visible();
@@ -82,40 +210,38 @@ function renderDeck() {
   list.forEach((item, i) => {
     const [c1, c2] = paletteOf(item);
     const el = document.createElement('div');
-    el.className = 'card';
+    el.className = 'card' + (item.photo ? ' has-photo' : '');
     el.style.setProperty('--c1', c1);
     el.style.setProperty('--c2', c2);
+    if (item.photo) el.style.backgroundImage = `url(${item.photo})`;
     el.dataset.i = i;
     el.innerHTML =
       `<span class="card-kind">${kindLabel(item.kind)}</span>
-       <div class="card-emoji">${item.emoji || '✨'}</div>
-       <div class="card-name"></div>
-       <div class="card-note"></div>`;
+       ${item.photo ? '' : `<div class="card-emoji">${item.emoji || '✨'}</div>`}
+       <div class="card-foot">
+         <div class="card-name"></div>
+         <div class="card-note"></div>
+       </div>`;
     $('.card-name', el).textContent = item.name;
     $('.card-note', el).textContent = item.note || '';
     el.addEventListener('click', () => {
       if (dragMoved) return;
-      const d = i - index;
-      if (d !== 0) { index = i; layout(); }
+      if (i !== index) { index = i; layout(); Haptics.light(); }
     });
     fan.appendChild(el);
     cardEls.push(el);
   });
 
-  dotsBox.innerHTML = list
-    .slice(0, 12)
-    .map((_, i) => `<span class="dot${i === index ? ' is-on' : ''}"></span>`)
-    .join('');
+  dotsBox.innerHTML = list.slice(0, 12)
+    .map((_, i) => `<span class="dot${i === index ? ' is-on' : ''}"></span>`).join('');
 
   $('#head-icon').textContent = filter === 'buy' ? '🛍️' : filter === 'eat' ? '🍽️' : '🎁';
-  $('#head-title').innerHTML = filter === 'buy'
-    ? '今日は<br>どれを買う？'
-    : filter === 'eat' ? '今日は<br>なに食べる？' : '今日は<br>どれにする？';
+  headTitle.innerHTML = titleText();
 
   layout();
 }
 
-/* 連続的なファン配置。frac は小数のindexでもOK */
+/* 連続的なファン配置（frac は小数でもよい） */
 function layout(frac = index, dropY = 0) {
   const w = cardEls[0]?.offsetWidth || 180;
   cardEls.forEach((el, i) => {
@@ -124,9 +250,8 @@ function layout(frac = index, dropY = 0) {
     if (ad > 2.6) { el.style.opacity = '0'; el.style.pointerEvents = 'none'; return; }
     const x   = Math.sign(d) * w * (0.80 * Math.min(ad, 1) + 0.52 * Math.max(0, ad - 1));
     const rot = Math.max(-22, Math.min(22, d * 11));
-    let   sc  = 1 - 0.07 * Math.min(ad, 2);
+    const sc  = 1 - 0.07 * Math.min(ad, 2);
     const y   = (i === index ? dropY : 0) + Math.min(ad, 2) * 6;
-    if (i === index && dropY > 0) sc *= 1 - Math.min(dropY / 700, 0.22);
     el.style.opacity = ad <= 1 ? '1' : String(Math.max(0, 1 - (ad - 1) * 0.55));
     el.style.pointerEvents = 'auto';
     el.style.zIndex = String(10 - Math.round(ad * 2));
@@ -139,21 +264,22 @@ function layout(frac = index, dropY = 0) {
 window.addEventListener('resize', () => layout());
 
 /* ============================================================
-   ジェスチャー（左右＝切り替え / 下＝決定）
+   ジェスチャー（左右＝切り替え / 下＝引っぱって決定）
    ============================================================ */
 let drag = null, dragMoved = false;
-const THRESHOLD = () => Math.min(150, Math.max(90, stage.clientHeight * 0.26));
+const THRESHOLD = () => Math.min(150, Math.max(92, stage.clientHeight * 0.26));
+const DETENT = 24;   // この距離ごとに「コツッ」と刻む
 
 stage.addEventListener('pointerdown', e => {
-  const list = visible();
-  if (!list.length) return;
+  if (!visible().length) return;
   const card = e.target.closest('.card');
   if (!card) return;
   drag = {
-    x0: e.clientX, y0: e.clientY, axis: null,
-    id: e.pointerId, fromCenter: Number(card.dataset.i) === index,
+    x0: e.clientX, y0: e.clientY, axis: null, id: e.pointerId,
+    fromCenter: Number(card.dataset.i) === index, step: 0, hot: false,
   };
   dragMoved = false;
+  cardEls.forEach(el => el.classList.remove('is-springing'));
   stage.setPointerCapture(e.pointerId);
 });
 
@@ -164,64 +290,86 @@ stage.addEventListener('pointermove', e => {
 
   if (!drag.axis) {
     if (Math.abs(dx) < 9 && Math.abs(dy) < 9) return;
-    drag.axis = Math.abs(dy) > Math.abs(dx) * 1.1 && dy > 0 && drag.fromCenter ? 'y' : 'x';
+    drag.axis = (Math.abs(dy) > Math.abs(dx) * 1.1 && dy > 0 && drag.fromCenter) ? 'y' : 'x';
     cardEls.forEach(el => el.classList.add('is-dragging'));
-    if (drag.axis === 'y') slotEl?.classList.add('is-on');
     dragMoved = true;
+    if (drag.axis === 'y') { setPulling(true); Haptics.light(); }
   }
 
   if (drag.axis === 'x') {
     const w = cardEls[0]?.offsetWidth || 180;
     const max = visible().length - 1;
-    let frac = index - dx / (w * 0.95);
-    frac = Math.max(-0.4, Math.min(max + 0.4, frac));     // 端で粘る
+    const frac = Math.max(-0.4, Math.min(max + 0.4, index - dx / (w * 0.95)));
     layout(frac);
-  } else {
-    const y = Math.min(Math.max(0, dy), THRESHOLD() * 1.35);
-    const hot = dy > THRESHOLD();
-    layout(index, y);
-    const c = cardEls[index];
-    if (c) c.style.opacity = String(Math.max(0.25, 1 - y / (THRESHOLD() * 3)));
-    dropzone.classList.toggle('is-hot', hot);
-    hint.classList.toggle('is-hot', hot);
-    hint.textContent = hot ? 'はなして決定！' : '下にスライドして決定';
-    if (hot && !drag.buzzed) { buzz(8); drag.buzzed = true; }
-    if (!hot) drag.buzzed = false;
+    return;
+  }
+
+  /* ---- 下に引っぱる ---- */
+  const T = THRESHOLD();
+  const raw = Math.max(0, dy);
+  // しきい値までは指に 1:1。そこから先はゴムが張るように重くなる。
+  const y = raw <= T ? raw : T + (1 - Math.exp(-(raw - T) / 130)) * 88;
+  const hot = raw > T;
+
+  layout(index, y);
+
+  // 引っぱっている途中の刻み
+  const step = Math.floor(Math.min(raw, T) / DETENT);
+  if (step !== drag.step) { drag.step = step; if (!hot) Haptics.tick(); }
+
+  if (hot !== drag.hot) {
+    drag.hot = hot;
+    hot ? Haptics.thud() : Haptics.tick();
+    setHot(hot);
   }
 });
+
+function setPulling(on) {
+  const c = cardEls[index];
+  if (c) c.classList.toggle('is-pulled', on);
+  slotEl?.classList.toggle('is-on', on);
+  dropzone.classList.toggle('is-pulling', on);
+  if (!on) setHot(false);
+}
+function setHot(on) {
+  dropzone.classList.toggle('is-hot', on);
+  headTitle.classList.toggle('is-hot', on);
+  headTitle.innerHTML = on ? 'はなして<br>決定！' : titleText();
+  hint.textContent = on ? 'はなすと決まります' : '下にスライドして決定';
+}
 
 function endDrag(e) {
   if (!drag || (e && e.pointerId !== drag.id)) return;
   const d = drag; drag = null;
   cardEls.forEach(el => el.classList.remove('is-dragging'));
-  if (d.axis !== 'y') slotEl?.classList.remove('is-on');
-  dropzone.classList.remove('is-hot');
-  hint.classList.remove('is-hot');
-  hint.textContent = '下にスライドして決定';
 
-  if (!d.axis || !e) { layout(); return; }
+  if (!d.axis || !e) { setPulling(false); layout(); return; }
   const dx = e.clientX - d.x0;
   const dy = e.clientY - d.y0;
 
   if (d.axis === 'x') {
     const max = visible().length - 1;
+    const before = index;
     if (Math.abs(dx) > 48) index = Math.max(0, Math.min(max, index + (dx < 0 ? 1 : -1)));
     layout();
-    buzz(4);
+    if (index !== before) Haptics.light();
   } else if (dy > THRESHOLD()) {
     decide();
   } else {
+    // 手を離すと、ばねで元の位置へ戻る
     const c = cardEls[index];
-    if (c) c.style.opacity = '1';
-    slotEl?.classList.remove('is-on');
+    if (c) {
+      c.classList.add('is-springing');
+      setTimeout(() => c.classList.remove('is-springing'), 560);
+    }
+    setPulling(false);
     layout();
+    Haptics.tick();
   }
   setTimeout(() => { dragMoved = false; }, 60);
 }
 stage.addEventListener('pointerup', endDrag);
 stage.addEventListener('pointercancel', () => endDrag(null));
-
-function buzz(ms) { try { navigator.vibrate?.(ms); } catch (_) {} }
 
 /* ============================================================
    決定 → 「決めています…」 → 結果
@@ -230,21 +378,21 @@ function decide() {
   const item = visible()[index];
   if (!item) return;
   pending = item;
-  buzz([10, 40, 20]);
+  Haptics.ok();
 
   const c = cardEls[index];
   if (c) {
     c.classList.remove('is-dragging');
-    c.style.transform += ' translateY(60vh)';
-    c.style.opacity = '0';
+    c.style.transition = 'transform .34s cubic-bezier(.4,0,.8,.3)';
+    c.style.transform += ' translateY(46vh)';
   }
-  slotEl?.classList.add('is-on');
+  $('#deck-screen').classList.add('is-leaving');
 
   setTimeout(() => {
     $('#activating').hidden = false;
-    slotEl?.classList.remove('is-on');
+    setPulling(false);
     setTimeout(showResult, 1400);
-  }, 260);
+  }, 300);
 }
 
 function showResult() {
@@ -253,8 +401,11 @@ function showResult() {
   const card = $('#result-card');
   card.style.setProperty('--c1', c1);
   card.style.setProperty('--c2', c2);
-  card.innerHTML = `<div class="e">${pending.emoji || '✨'}</div>
-                    <div class="k">${kindLabel(pending.kind)}</div>`;
+  card.classList.toggle('has-photo', !!pending.photo);
+  card.style.backgroundImage = pending.photo ? `url(${pending.photo})` : '';
+  card.innerHTML = pending.photo
+    ? `<div class="k">${kindLabel(pending.kind)}</div>`
+    : `<div class="e">${pending.emoji || '✨'}</div><div class="k">${kindLabel(pending.kind)}</div>`;
   $('#result-title').textContent = pending.name;
   $('#result-sub').textContent = pending.note
     || (pending.kind === 'eat' ? 'これを食べよう。' : 'これを買おう。');
@@ -274,13 +425,13 @@ function confetti() {
 
   const cols = ['#FFB43D', '#FF7A6B', '#8CC7C1', '#F7E3A1', '#C49BDC', '#AFCE74'];
   const P = Array.from({ length: 70 }, () => ({
-    x: W / 2 + (Math.random() - 0.5) * W * 0.5,
-    y: H * 0.42 + (Math.random() - 0.5) * 60,
-    vx: (Math.random() - 0.5) * 7,
+    x: W / 2 + (Math.random() - .5) * W * .5,
+    y: H * .42 + (Math.random() - .5) * 60,
+    vx: (Math.random() - .5) * 7,
     vy: -5 - Math.random() * 8,
     s: 5 + Math.random() * 6,
     r: Math.random() * Math.PI,
-    vr: (Math.random() - 0.5) * 0.3,
+    vr: (Math.random() - .5) * .3,
     c: cols[(Math.random() * cols.length) | 0],
   }));
 
@@ -289,12 +440,12 @@ function confetti() {
     ctx.clearRect(0, 0, W, H);
     t++;
     P.forEach(p => {
-      p.vy += 0.28; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.vx *= 0.995;
+      p.vy += .28; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.vx *= .995;
       ctx.save();
       ctx.translate(p.x, p.y); ctx.rotate(p.r);
       ctx.globalAlpha = Math.max(0, 1 - t / 150);
       ctx.fillStyle = p.c;
-      ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.6);
+      ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * .6);
       ctx.restore();
     });
     if (t < 150 && $('#result-screen').classList.contains('is-active')) requestAnimationFrame(frame);
@@ -306,9 +457,8 @@ function confetti() {
    画面遷移
    ============================================================ */
 function show(id) {
-  $$('.screen').forEach(s => s.classList.remove('is-active', 'is-enter'));
-  const el = document.getElementById(id);
-  el.classList.add('is-active', 'is-enter');
+  $$('.screen').forEach(s => s.classList.remove('is-active', 'is-enter', 'is-leaving'));
+  document.getElementById(id).classList.add('is-active', 'is-enter');
 }
 const backToDeck = () => { show('deck-screen'); renderDeck(); };
 
@@ -316,10 +466,10 @@ $('#btn-result-close').onclick = backToDeck;
 $('#btn-redo').onclick = backToDeck;
 $('#btn-done').onclick = () => {
   state.history.unshift({
-    id: uid(), name: pending.name, kind: pending.kind,
-    emoji: pending.emoji, note: pending.note, at: Date.now(),
+    id: uid(), name: pending.name, kind: pending.kind, emoji: pending.emoji,
+    photo: pending.photo, note: pending.note, at: Date.now(),
   });
-  state.history = state.history.slice(0, 100);
+  state.history = state.history.slice(0, 60);
   save();
   toast(`「${pending.name}」に決定！`);
   backToDeck();
@@ -354,7 +504,8 @@ function renderList() {
     row.className = 'row';
     row.style.animationDelay = Math.min(i * 22, 300) + 'ms';
     row.innerHTML =
-      `<span class="row-e">${it.emoji || '✨'}</span>
+      `${it.photo ? `<span class="row-thumb" style="background-image:url(${it.photo})"></span>`
+                  : `<span class="row-e">${it.emoji || '✨'}</span>`}
        <div class="row-main"><div class="row-name"></div><div class="row-sub"></div></div>
        <span class="row-tag">${kindLabel(it.kind)}</span>`;
     $('.row-name', row).textContent = it.name;
@@ -384,6 +535,38 @@ $('#f-kind').addEventListener('click', e => {
   $$('.seg-btn', $('#f-kind')).forEach(x => x.classList.toggle('is-on', x === b));
 });
 
+/* 写真を選ぶ */
+const fileInput = $('#f-file');
+$('#photo-pick').onclick = () => fileInput.click();
+$('#photo-clear').onclick = () => { draftPhoto = null; paintPhotoField(); };
+
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = '';
+  if (!file) return;
+  const box = $('#photo-pick');
+  box.classList.add('is-busy');
+  try {
+    draftPhoto = await processPhoto(file);
+  } catch (_) {
+    toast('この写真は読み込めませんでした');
+  } finally {
+    box.classList.remove('is-busy');
+    paintPhotoField();
+  }
+});
+
+function paintPhotoField() {
+  const box = $('#photo-pick');
+  box.classList.toggle('has-photo', !!draftPhoto);
+  box.style.backgroundImage = draftPhoto ? `url(${draftPhoto.photo})` : '';
+  $('#photo-pick-label').innerHTML = draftPhoto
+    ? '写真を変える'
+    : '＋ 写真を選ぶ<small>動画みたいな見た目に自動で加工します</small>';
+  $('#photo-clear').hidden = !draftPhoto;
+  $('#emoji-field').hidden = !!draftPhoto;
+}
+
 function openSheet(id) {
   editingId = id;
   const it = id ? state.items.find(x => x.id === id) : null;
@@ -392,24 +575,31 @@ function openSheet(id) {
   $('#f-note').value = it?.note || '';
   pickedKind  = it?.kind  || 'eat';
   pickedEmoji = it?.emoji || EMOJIS[0];
+  draftPhoto  = it?.photo ? { photo: it.photo, tone: it.tone } : null;
   $$('.seg-btn', $('#f-kind')).forEach(x => x.classList.toggle('is-on', x.dataset.kind === pickedKind));
   $$('.emoji-btn').forEach(x => x.classList.toggle('is-on', x.dataset.e === pickedEmoji));
+  paintPhotoField();
   $('#btn-delete').hidden = !it;
   sheet.hidden = false;
-  setTimeout(() => $('#f-name').focus(), 250);
 }
-function closeSheet() { sheet.hidden = true; editingId = null; }
+function closeSheet() { sheet.hidden = true; editingId = null; draftPhoto = null; }
 $('#sheet-backdrop').onclick = closeSheet;
 
 $('#sheet-form').addEventListener('submit', e => {
   e.preventDefault();
   const name = $('#f-name').value.trim();
   if (!name) return;
-  const data = { name, kind: pickedKind, emoji: pickedEmoji, note: $('#f-note').value.trim() };
-  if (editingId) Object.assign(state.items.find(x => x.id === editingId), data);
-  else state.items.push({ id: uid(), ...data });
-  save(); closeSheet(); renderList();
-  toast(editingId ? '保存しました' : `「${name}」を追加しました`);
+  const data = {
+    name, kind: pickedKind, emoji: pickedEmoji, note: $('#f-note').value.trim(),
+    photo: draftPhoto?.photo || null, tone: draftPhoto?.tone || null,
+  };
+  const snapshot = JSON.stringify(state);
+  const adding = !editingId;
+  if (adding) state.items.push({ id: uid(), ...data });
+  else Object.assign(state.items.find(x => x.id === editingId), data);
+  if (!save()) { state = JSON.parse(snapshot); renderList(); return; }
+  closeSheet(); renderList();
+  toast(adding ? `「${name}」を追加しました` : '保存しました');
 });
 
 $('#btn-delete').onclick = () => {
@@ -424,7 +614,7 @@ $('#btn-history').onclick = () => { renderHistory(); show('history-screen'); };
 $('#btn-history-close').onclick = backToDeck;
 $('#btn-history-clear').onclick = () => {
   if (!state.history.length) return;
-  if (confirm('記録をすべて消しますか？')) { state.history = []; save(); renderHistory(); }
+  state.history = []; save(); renderHistory(); toast('記録を消しました');
 };
 
 function renderHistory() {
@@ -440,9 +630,11 @@ function renderHistory() {
     row.className = 'row';
     row.style.animationDelay = Math.min(i * 22, 300) + 'ms';
     row.innerHTML =
-      `<span class="row-e">${h.emoji || '✨'}</span>
+      `${h.photo ? `<span class="row-thumb" style="background-image:url(${h.photo})"></span>`
+                 : `<span class="row-e">${h.emoji || '✨'}</span>`}
        <div class="row-main"><div class="row-name"></div>
-       <div class="row-sub">${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</div></div>
+         <div class="row-sub">${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</div>
+       </div>
        <span class="row-tag">${kindLabel(h.kind)}</span>`;
     $('.row-name', row).textContent = h.name;
     box.appendChild(row);
@@ -455,12 +647,12 @@ function toast(msg) {
   const t = $('#toast');
   t.textContent = msg; t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 1900);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2000);
 }
 
 /* ---------- キーボード（PC確認用） ---------- */
 window.addEventListener('keydown', e => {
-  if (!$('#deck-screen').classList.contains('is-active')) return;
+  if (!$('#deck-screen').classList.contains('is-active') || !sheet.hidden) return;
   const max = visible().length - 1;
   if (e.key === 'ArrowRight') { index = Math.min(max, index + 1); layout(); }
   if (e.key === 'ArrowLeft')  { index = Math.max(0, index - 1);  layout(); }
