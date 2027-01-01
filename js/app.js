@@ -370,6 +370,25 @@ function renderDeck() {
   layout();
 }
 
+/* 引っぱるほど強くなる震え */
+let shakeAmp = 0, shakeRAF = 0;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function startShake() {
+  if (shakeRAF || reduceMotion) return;
+  const step = () => {
+    if (!drag || drag.axis !== 'y') { shakeRAF = 0; return; }
+    layout(index, drag.y || 0);
+    shakeRAF = requestAnimationFrame(step);
+  };
+  shakeRAF = requestAnimationFrame(step);
+}
+function stopShake() {
+  if (shakeRAF) cancelAnimationFrame(shakeRAF);
+  shakeRAF = 0;
+  shakeAmp = 0;
+}
+
 /* 連続的なファン配置（frac は小数でもよい） */
 function layout(frac = index, dropY = 0) {
   const w = cardEls[0]?.offsetWidth || 180;
@@ -384,7 +403,14 @@ function layout(frac = index, dropY = 0) {
     el.style.opacity = ad <= 1 ? '1' : String(Math.max(0, 1 - (ad - 1) * 0.55));
     el.style.pointerEvents = 'auto';
     el.style.zIndex = String(10 - Math.round(ad * 2));
-    el.style.transform = `translate3d(${x}px, ${y}px, 0) rotate(${rot}deg) scale(${sc})`;
+    let jx = 0, jy = 0, jr = 0;
+    if (i === index && shakeAmp > 0.05) {
+      jx = (Math.random() * 2 - 1) * shakeAmp;
+      jy = (Math.random() * 2 - 1) * shakeAmp * .8;
+      jr = (Math.random() * 2 - 1) * shakeAmp * .22;
+    }
+    el.style.transform =
+      `translate3d(${x + jx}px, ${y + jy}px, 0) rotate(${rot + jr}deg) scale(${sc})`;
     el.classList.toggle('is-center', Math.abs(d) < 0.5);
   });
   $$('.dot', dotsBox).forEach((d, i) => d.classList.toggle('is-on', i === index));
@@ -442,6 +468,11 @@ stage.addEventListener('pointermove', e => {
   const y = raw <= T ? raw : T + (1 - Math.exp(-(raw - T) / 130)) * 88;
   const hot = raw > T;
 
+  // 引っぱるほど大きく震える（しきい値を超えるとさらに強く）
+  const prog = raw / T;
+  shakeAmp = prog < .14 ? 0 : Math.min(5.2, Math.pow(prog - .14, 1.5) * 3.6);
+  drag.y = y;
+  startShake();
   layout(index, y);
 
   // 引っぱっている途中の刻み
@@ -472,6 +503,7 @@ function setHot(on) {
 function endDrag(e) {
   if (!drag || (e && e.pointerId !== drag.id)) return;
   const d = drag; drag = null;
+  stopShake();
   cardEls.forEach(el => el.classList.remove('is-dragging'));
 
   if (!d.axis || !e) { setPulling(false); layout(); return; }
@@ -509,6 +541,7 @@ function decide() {
   const item = visible()[index];
   if (!item) return;
   pending = item;
+  stopShake();
   FX.ok();
 
   const c = cardEls[index];
