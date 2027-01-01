@@ -1,0 +1,14 @@
+{
+  "name": "きめるやつ",
+  "short_name": "きめる",
+  "description": "食べる？買う？を、下にスライドして決めるアプリ",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0E0D0C",
+  "theme_color": "#0E0D0C",
+  "orientation": "portrait",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
