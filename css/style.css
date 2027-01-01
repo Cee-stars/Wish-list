@@ -368,6 +368,9 @@ label.mini{display:inline-block}
 }
 
 .seg{display:flex;gap:8px}
+.seg-sm{gap:5px;background:#262220;border-radius:12px;padding:3px}
+.seg-sm .seg-btn{flex:0 0 auto;padding:7px 12px;font-size:12.5px;border:0;background:none;border-radius:9px}
+.seg-sm .seg-btn.is-on{background:rgba(255,180,61,.16);border:0}
 .seg-btn{
   flex:1;padding:13px;border-radius:13px;background:#262220;
   border:1px solid var(--line);font-size:14px;font-weight:700;color:var(--ink-dim);
