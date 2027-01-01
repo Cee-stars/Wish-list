@@ -70,13 +70,119 @@ const Haptics = (() => {
 })();
 
 /* ============================================================
+   効果音（その場で合成。音声ファイルなし）
+   iOS は Vibration API が無いので、手触りはこちらで補う。
+   ============================================================ */
+const SFX = (() => {
+  let ctx = null, master = null, ready = false;
+
+  function unlock() {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try { ctx = new AC(); } catch (_) { return; }
+      master = ctx.createGain();
+      master.gain.value = 0.9;
+      master.connect(ctx.destination);
+      // マナーモードでも鳴るように（Safari 16.4+）
+      try { navigator.audioSession.type = 'playback'; } catch (_) {}
+    }
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    ready = ctx.state === 'running';
+  }
+
+  const on = () => soundOn && ctx && ctx.state === 'running';
+
+  /* 単音 */
+  function tone(freq, dur, { type = 'triangle', gain = .18, to = 0, delay = 0 } = {}) {
+    if (!on()) return;
+    const t0 = ctx.currentTime + delay;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t0);
+    if (to) o.frequency.exponentialRampToValueAtTime(Math.max(50, to), t0 + dur);
+    g.gain.setValueAtTime(.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + .006);
+    g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+    o.connect(g).connect(master);
+    o.start(t0); o.stop(t0 + dur + .03);
+  }
+
+  /* 「カチッ」用のノイズ */
+  function noise(dur, { gain = .1, hp = 1400, delay = 0 } = {}) {
+    if (!on()) return;
+    const t0 = ctx.currentTime + delay;
+    const n = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, t0);
+    g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+    src.connect(f).connect(g).connect(master);
+    src.start(t0); src.stop(t0 + dur + .02);
+  }
+
+  return {
+    unlock,
+    /* 引っぱるほど音が上がる（ラチェットのような刻み） */
+    tick(step = 0) {
+      const f = 540 + Math.min(step, 6) * 70;
+      noise(.022, { gain: .05, hp: 2600 });
+      tone(f, .035, { type: 'square', gain: .035 });
+    },
+    swipe() { noise(.05, { gain: .045, hp: 900 }); },
+    /* しきい値を超えた瞬間の「ゴトッ」 */
+    thud() {
+      noise(.06, { gain: .1, hp: 700 });
+      tone(170, .14, { type: 'sine', gain: .22, to: 105 });
+      tone(660, .07, { type: 'triangle', gain: .07, delay: .01 });
+    },
+    /* 届かずに戻るとき */
+    spring() { tone(620, .14, { type: 'sine', gain: .1, to: 260 }); },
+    /* 決定 */
+    ok() {
+      noise(.09, { gain: .07, hp: 500 });
+      [[523, 0], [784, .085], [1046, .17]].forEach(([f, d]) =>
+        tone(f, .2, { type: 'triangle', gain: .16, delay: d }));
+      tone(1568, .5, { type: 'sine', gain: .05, delay: .26 });
+    },
+    /* 決めています… の待ち音 */
+    wait() {
+      [[392, 0], [440, .3], [494, .6], [587, .9]].forEach(([f, d]) =>
+        tone(f, .22, { type: 'sine', gain: .06, delay: d }));
+    },
+    /* 結果のきらめき */
+    sparkle() {
+      [1318, 1760, 2093, 2637].forEach((f, i) =>
+        tone(f, .3, { type: 'sine', gain: .055, delay: i * .06 }));
+    },
+    tap() { noise(.02, { gain: .04, hp: 2000 }); },
+  };
+})();
+
+/* 振動と音をいっしょに出す */
+const FX = {
+  tick : s => { Haptics.tick();  SFX.tick(s); },
+  light: ()  => { Haptics.light(); SFX.tap(); },
+  swipe: ()  => { Haptics.light(); SFX.swipe(); },
+  thud : ()  => { Haptics.thud();  SFX.thud(); },
+  spring:()  => { Haptics.tick();  SFX.spring(); },
+  ok   : ()  => { Haptics.ok();    SFX.ok(); },
+};
+
+/* ============================================================
    状態
    ============================================================ */
 let state = load();
+let soundOn = state.sound !== false;
 let filter = 'all';
 let index = 0;
 let pending = null;
 let editingId = null;
+let sheetFrom = 'list';
 let draftPhoto = null;   // 編集シートで選択中の写真 {photo, tone}
 
 function load() {
@@ -84,7 +190,7 @@ function load() {
     const raw = JSON.parse(localStorage.getItem(KEY));
     if (raw && Array.isArray(raw.items)) return raw;
   } catch (_) {}
-  return { items: SEED.map((s, i) => ({ id: uid() + i, ...s })), history: [] };
+  return { items: SEED.map((s, i) => ({ id: uid() + i, ...s })), history: [], sound: true };
 }
 function save() {
   try {
@@ -217,6 +323,9 @@ function renderDeck() {
     el.dataset.i = i;
     el.innerHTML =
       `<span class="card-kind">${kindLabel(item.kind)}</span>
+       <button type="button" class="card-edit" aria-label="このカードを編集">
+         <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3z"/></svg>
+       </button>
        ${item.photo ? '' : `<div class="card-emoji">${item.emoji || '✨'}</div>`}
        <div class="card-foot">
          <div class="card-name"></div>
@@ -224,9 +333,15 @@ function renderDeck() {
        </div>`;
     $('.card-name', el).textContent = item.name;
     $('.card-note', el).textContent = item.note || '';
+    $('.card-edit', el).addEventListener('click', ev => {
+      ev.stopPropagation();
+      if (dragMoved) return;
+      SFX.unlock(); FX.light();
+      openSheet(item.id, 'deck');
+    });
     el.addEventListener('click', () => {
       if (dragMoved) return;
-      if (i !== index) { index = i; layout(); Haptics.light(); }
+      if (i !== index) { index = i; layout(); FX.swipe(); }
     });
     fan.appendChild(el);
     cardEls.push(el);
@@ -271,6 +386,8 @@ const THRESHOLD = () => Math.min(150, Math.max(92, stage.clientHeight * 0.26));
 const DETENT = 24;   // この距離ごとに「コツッ」と刻む
 
 stage.addEventListener('pointerdown', e => {
+  SFX.unlock();
+  if (e.target.closest('.card-edit')) return;
   if (!visible().length) return;
   const card = e.target.closest('.card');
   if (!card) return;
@@ -293,7 +410,7 @@ stage.addEventListener('pointermove', e => {
     drag.axis = (Math.abs(dy) > Math.abs(dx) * 1.1 && dy > 0 && drag.fromCenter) ? 'y' : 'x';
     cardEls.forEach(el => el.classList.add('is-dragging'));
     dragMoved = true;
-    if (drag.axis === 'y') { setPulling(true); Haptics.light(); }
+    if (drag.axis === 'y') { setPulling(true); FX.light(); }
   }
 
   if (drag.axis === 'x') {
@@ -315,11 +432,11 @@ stage.addEventListener('pointermove', e => {
 
   // 引っぱっている途中の刻み
   const step = Math.floor(Math.min(raw, T) / DETENT);
-  if (step !== drag.step) { drag.step = step; if (!hot) Haptics.tick(); }
+  if (step !== drag.step) { const up = step > drag.step; drag.step = step; if (!hot && up) FX.tick(step); }
 
   if (hot !== drag.hot) {
     drag.hot = hot;
-    hot ? Haptics.thud() : Haptics.tick();
+    hot ? FX.thud() : FX.tick(drag.step);
     setHot(hot);
   }
 });
@@ -352,7 +469,7 @@ function endDrag(e) {
     const before = index;
     if (Math.abs(dx) > 48) index = Math.max(0, Math.min(max, index + (dx < 0 ? 1 : -1)));
     layout();
-    if (index !== before) Haptics.light();
+    if (index !== before) FX.swipe();
   } else if (dy > THRESHOLD()) {
     decide();
   } else {
@@ -364,7 +481,7 @@ function endDrag(e) {
     }
     setPulling(false);
     layout();
-    Haptics.tick();
+    FX.spring();
   }
   setTimeout(() => { dragMoved = false; }, 60);
 }
@@ -378,7 +495,7 @@ function decide() {
   const item = visible()[index];
   if (!item) return;
   pending = item;
-  Haptics.ok();
+  FX.ok();
 
   const c = cardEls[index];
   if (c) {
@@ -390,6 +507,7 @@ function decide() {
 
   setTimeout(() => {
     $('#activating').hidden = false;
+    SFX.wait();
     setPulling(false);
     setTimeout(showResult, 1400);
   }, 300);
@@ -410,6 +528,7 @@ function showResult() {
   $('#result-sub').textContent = pending.note
     || (pending.kind === 'eat' ? 'これを食べよう。' : 'これを買おう。');
   show('result-screen');
+  SFX.sparkle();
   confetti();
   renderDeck();
 }
@@ -474,6 +593,25 @@ $('#btn-done').onclick = () => {
   toast(`「${pending.name}」に決定！`);
   backToDeck();
 };
+
+/* ---------- 音のオン・オフ ---------- */
+const ICON_ON  = '<svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+const ICON_OFF = '<svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>';
+const btnSound = $('#btn-sound');
+function paintSound() {
+  btnSound.innerHTML = soundOn ? ICON_ON : ICON_OFF;
+  btnSound.classList.toggle('is-off', !soundOn);
+}
+btnSound.onclick = () => {
+  SFX.unlock();
+  soundOn = !soundOn;
+  state.sound = soundOn;
+  save();
+  paintSound();
+  if (soundOn) { SFX.tick(3); toast('音をオンにしました'); }
+  else toast('音をオフにしました');
+};
+paintSound();
 
 $('#filters').addEventListener('click', e => {
   const b = e.target.closest('.chip');
@@ -567,8 +705,9 @@ function paintPhotoField() {
   $('#emoji-field').hidden = !!draftPhoto;
 }
 
-function openSheet(id) {
+function openSheet(id, from = 'list') {
   editingId = id;
+  sheetFrom = from;
   const it = id ? state.items.find(x => x.id === id) : null;
   $('#sheet-title').textContent = it ? '候補を編集' : '候補を追加';
   $('#f-name').value = it?.name || '';
@@ -583,6 +722,7 @@ function openSheet(id) {
   sheet.hidden = false;
 }
 function closeSheet() { sheet.hidden = true; editingId = null; draftPhoto = null; }
+function afterSheet() { sheetFrom === 'deck' ? renderDeck() : renderList(); }
 $('#sheet-backdrop').onclick = closeSheet;
 
 $('#sheet-form').addEventListener('submit', e => {
@@ -597,14 +737,15 @@ $('#sheet-form').addEventListener('submit', e => {
   const adding = !editingId;
   if (adding) state.items.push({ id: uid(), ...data });
   else Object.assign(state.items.find(x => x.id === editingId), data);
-  if (!save()) { state = JSON.parse(snapshot); renderList(); return; }
-  closeSheet(); renderList();
+  if (!save()) { state = JSON.parse(snapshot); soundOn = state.sound !== false; afterSheet(); return; }
+  closeSheet(); afterSheet();
   toast(adding ? `「${name}」を追加しました` : '保存しました');
 });
 
 $('#btn-delete').onclick = () => {
   state.items = state.items.filter(x => x.id !== editingId);
-  save(); closeSheet(); renderList(); toast('削除しました');
+  save(); const from = sheetFrom; closeSheet(); sheetFrom = from; afterSheet();
+  toast('削除しました');
 };
 
 /* ============================================================
