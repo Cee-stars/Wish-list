@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0E0D0C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>きめるやつ</title>
+<meta name="claude:search" content="食べたいもの・買いたいものの候補をカードの山として扇状に表示し、左右スワイプで見比べて、選んだカードを下にスライドすると決定できる日本語のアプリ。決定すると紙吹雪つきの結果画面が出て記録に残る。候補の追加・編集、食べる／買うの絞り込み、きめた記録の一覧つき。意思決定アプリ、ランチ決め、お買い物メモ、ウィッシュリスト、カードデッキUIとも呼べる。">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ========== メイン: カードデッキ ========== -->
+<main id="deck-screen" class="screen is-active">
+  <header class="topbar">
+    <button class="icon-btn" id="btn-history" aria-label="履歴">
+      <svg viewBox="0 0 24 24"><path d="M12 7v5l3 2M3 12a9 9 0 1 0 2.5-6.2M3 4v4h4"/></svg>
+    </button>
+    <div class="filters" id="filters" role="tablist">
+      <button class="chip is-on" data-kind="all" role="tab">ぜんぶ</button>
+      <button class="chip" data-kind="eat" role="tab">食べる</button>
+      <button class="chip" data-kind="buy" role="tab">買う</button>
+    </div>
+    <button class="icon-btn" id="btn-sound" aria-label="音のオン・オフ"></button>
+    <button class="icon-btn" id="btn-manage" aria-label="リストを編集">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+    </button>
+  </header>
+
+  <div class="head">
+    <div class="head-icon" id="head-icon">🍽️</div>
+    <h1 class="head-title" id="head-title">今日は<br>どれにする？</h1>
+    <p class="quip" id="quip"></p>
+  </div>
+
+  <section class="stage" id="stage">
+    <div class="fan" id="fan"><!-- カードはJSで生成 --></div>
+    <div class="peek" id="peek" aria-hidden="true"><span></span></div>
+
+    <div class="empty" id="empty" hidden>
+      <p>まだ候補がありません</p>
+      <button class="btn-primary" id="btn-empty-add">候補を追加する</button>
+    </div>
+  </section>
+
+  <div class="dropzone" id="dropzone" aria-hidden="true">
+    <div class="chevrons">
+      <svg viewBox="0 0 24 24"><path d="M5 8l7 6 7-6"/></svg>
+      <svg viewBox="0 0 24 24"><path d="M5 8l7 6 7-6"/></svg>
+    </div>
+    <div class="glow"></div>
+  </div>
+
+  <footer class="hint-bar">
+    <p class="hint" id="hint">下にスライドして決定</p>
+    <div class="dots" id="dots"></div>
+  </footer>
+</main>
+
+<!-- ========== 決定中オーバーレイ ========== -->
+<div id="activating" class="overlay" hidden>
+  <div class="activating-inner">
+    <div class="activating-icon">🎁</div>
+    <p class="activating-text">きみの「これ」を<br>決めています…</p>
+  </div>
+  <div class="glow glow-bottom"></div>
+</div>
+
+<!-- ========== 結果 ========== -->
+<section id="result-screen" class="screen">
+  <header class="topbar">
+    <button class="icon-btn" id="btn-result-close" aria-label="閉じる">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <span class="topbar-label">きまり！</span>
+    <span class="icon-btn is-ghost"></span>
+  </header>
+
+  <div class="result-body">
+    <div class="result-card" id="result-card"></div>
+    <h2 class="result-title" id="result-title"></h2>
+    <p class="result-sub" id="result-sub"></p>
+  </div>
+
+  <div class="result-actions">
+    <label class="btn-primary" id="btn-done" for="haptic-switch" role="button" tabindex="0">これにする</label>
+    <button class="btn-ghost" id="btn-redo">やっぱりもう一回</button>
+  </div>
+  <canvas id="confetti"></canvas>
+</section>
+
+<!-- ========== リスト編集 ========== -->
+<section id="manage-screen" class="screen">
+  <header class="topbar">
+    <button class="icon-btn" id="btn-manage-close" aria-label="閉じる">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <span class="topbar-label">候補リスト</span>
+    <button class="icon-btn" id="btn-add" aria-label="追加">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </header>
+  <div class="list" id="item-list">
+    <div class="settings">
+      <div class="set-row">
+        <span class="set-name">効果音</span>
+        <button type="button" class="tog" id="set-sound" role="switch"><i></i></button>
+      </div>
+      <div class="set-row">
+        <span class="set-name">振動</span>
+        <span class="set-right">
+          <label class="mini" id="btn-haptic-test" for="haptic-switch" role="button" tabindex="0">ためす</label>
+          <button type="button" class="tog" id="set-haptic" role="switch"><i></i></button>
+        </span>
+      </div>
+      <p class="set-note" id="set-note"></p>
+    </div>
+    <div id="item-rows"></div>
+  </div>
+</section>
+
+<!-- ========== 履歴 ========== -->
+<section id="history-screen" class="screen">
+  <header class="topbar">
+    <button class="icon-btn" id="btn-history-close" aria-label="閉じる">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <span class="topbar-label">きめた記録</span>
+    <button class="icon-btn" id="btn-history-clear" aria-label="全部消す">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/></svg>
+    </button>
+  </header>
+  <div class="list" id="history-list"></div>
+</section>
+
+<!-- ========== 追加・編集シート ========== -->
+<div id="sheet" class="sheet-wrap" hidden>
+  <div class="sheet-backdrop" id="sheet-backdrop"></div>
+  <form class="sheet" id="sheet-form">
+    <div class="sheet-grip"></div>
+    <h3 class="sheet-title" id="sheet-title">候補を追加</h3>
+
+    <div class="field">
+      <span>写真</span>
+      <button type="button" class="photo-pick" id="photo-pick">
+        <span class="photo-pick-label" id="photo-pick-label">＋ 写真を選ぶ<small>動画みたいな見た目に自動で加工します</small></span>
+      </button>
+      <button type="button" class="photo-clear" id="photo-clear" hidden>写真を削除</button>
+      <input type="file" id="f-file" accept="image/*" hidden>
+    </div>
+
+    <label class="field">
+      <span>なに？</span>
+      <input type="text" id="f-name" maxlength="24" placeholder="ラーメン / 新しいスニーカー" required>
+    </label>
+
+    <div class="field">
+      <span>どっち？</span>
+      <div class="seg" id="f-kind">
+        <button type="button" class="seg-btn is-on" data-kind="eat">🍽 食べる</button>
+        <button type="button" class="seg-btn" data-kind="buy">🛍 買う</button>
+      </div>
+    </div>
+
+    <div class="field" id="emoji-field">
+      <span>絵文字（写真がないとき用）</span>
+      <div class="emoji-row" id="f-emoji"></div>
+    </div>
+
+    <label class="field">
+      <span>メモ・値段（任意）</span>
+      <input type="text" id="f-note" maxlength="28" placeholder="¥980 / 駅前の店">
+    </label>
+
+    <div class="sheet-actions">
+      <button type="button" class="btn-ghost" id="btn-delete" hidden>削除</button>
+      <button type="submit" class="btn-primary">保存</button>
+    </div>
+  </form>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+<script src="js/app.js"></script>
+</body>
+</html>
