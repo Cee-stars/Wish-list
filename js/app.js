@@ -409,8 +409,11 @@ function layout(frac = index, dropY = 0) {
       jy = (Math.random() * 2 - 1) * shakeAmp * .8;
       jr = (Math.random() * 2 - 1) * shakeAmp * .22;
     }
+    const fy = i === index ? ' + var(--fy, 0px)' : '';
+    const tilt = i === index ? ' rotateY(var(--ry, 0deg)) rotateX(var(--rx, 0deg))' : '';
     el.style.transform =
-      `translate3d(${x + jx}px, ${y + jy}px, 0) rotate(${rot + jr}deg) scale(${sc})`;
+      `translate3d(${x + jx}px, calc(${y + jy}px${fy}), 0) ` +
+      `rotate(${rot + jr}deg)${tilt} scale(${sc})`;
     el.classList.toggle('is-center', Math.abs(d) < 0.5);
   });
   $$('.dot', dotsBox).forEach((d, i) => d.classList.toggle('is-on', i === index));
@@ -452,7 +455,7 @@ stage.addEventListener('pointermove', e => {
     drag.axis = (Math.abs(dy) > Math.abs(dx) * 1.1 && dy > 0 && drag.fromCenter) ? 'y' : 'x';
     cardEls.forEach(el => el.classList.add('is-dragging'));
     dragMoved = true;
-    if (drag.axis === 'y') { setPulling(true); FX.light(); }
+    if (drag.axis === 'y') { setPulling(true); FX.light(); hidePeek(); }
   }
 
   if (drag.axis === 'x') {
@@ -487,6 +490,12 @@ stage.addEventListener('pointermove', e => {
     setHot(hot);
   }
 });
+
+function hidePeek() {
+  if (!peekEl.classList.contains('is-on')) return;
+  peekEl.classList.remove('is-on');
+  peekEl.classList.add('is-out');
+}
 
 function setPulling(on) {
   const c = cardEls[index];
@@ -873,6 +882,67 @@ function renderHistory() {
   });
 }
 
+/* ============================================================
+   ひょっこり出るキャラと、入れ替わる一言
+   ============================================================ */
+const PEEKS = ['🐥','🐸','🐙','🦊','🐼','👻','🐧','🦉','🐰','🍀'];
+const QUIPS = [
+  'どれを選んでも正解',
+  '迷ったら、えいやで決める',
+  '考えすぎなくていい',
+  '今日の気分を信じる',
+  'そういう日もある',
+  '決めたらもう迷わない',
+];
+
+const peekEl = $('#peek');
+const quipEl = $('#quip');
+let peekTimer = 0, quipTimer = 0, quipIdx = -1;
+
+const deckVisible = () =>
+  $('#deck-screen').classList.contains('is-active') &&
+  document.visibilityState === 'visible';
+
+function doPeek() {
+  const c = cardEls[index];
+  if (reduceMotion || !c || drag || !deckVisible()) return;
+  const w = c.offsetWidth, h = c.offsetHeight;
+  const side = Math.random() < .5 ? -1 : 1;
+  $('span', peekEl).textContent = PEEKS[(Math.random() * PEEKS.length) | 0];
+  peekEl.style.transform = `translate(${side * w * .46}px, ${h * .30}px)`;
+  peekEl.classList.remove('is-out');
+  peekEl.classList.add('is-on');
+  setTimeout(() => {
+    peekEl.classList.remove('is-on');
+    peekEl.classList.add('is-out');
+  }, 2600);
+}
+function schedulePeek() {
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => { doPeek(); schedulePeek(); }, 7000 + Math.random() * 5000);
+}
+
+function nextQuip() {
+  if (!quipEl) return;
+  let i;
+  do { i = (Math.random() * QUIPS.length) | 0; } while (QUIPS.length > 1 && i === quipIdx);
+  quipIdx = i;
+  quipEl.classList.add('is-fading');
+  setTimeout(() => {
+    quipEl.textContent = QUIPS[quipIdx];
+    quipEl.classList.remove('is-fading');
+  }, 450);
+}
+function scheduleQuip() {
+  clearInterval(quipTimer);
+  quipTimer = setInterval(() => { if (deckVisible()) nextQuip(); }, 6500);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') schedulePeek();
+  else clearTimeout(peekTimer);
+});
+
 /* ---------- トースト ---------- */
 let toastTimer;
 function toast(msg) {
@@ -894,4 +964,7 @@ window.addEventListener('keydown', e => {
 /* ---------- 起動 ---------- */
 paintSettings();
 renderDeck();
+quipEl.textContent = QUIPS[quipIdx = (Math.random() * QUIPS.length) | 0];
+scheduleQuip();
+schedulePeek();
 })();
