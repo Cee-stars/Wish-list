@@ -433,10 +433,12 @@ stage.addEventListener('pointerdown', e => {
   if (!card) return;
   drag = {
     x0: e.clientX, y0: e.clientY, axis: null, id: e.pointerId,
+    cardIndex: Number(card.dataset.i),
     fromCenter: Number(card.dataset.i) === index, step: 0, hot: false,
   };
   dragMoved = false;
   cardEls.forEach(el => el.classList.remove('is-springing'));
+  cardEls[index]?.classList.add('is-pressed');   // 押している間は縁を消す
   stage.setPointerCapture(e.pointerId);
 });
 
@@ -504,9 +506,15 @@ function endDrag(e) {
   if (!drag || (e && e.pointerId !== drag.id)) return;
   const d = drag; drag = null;
   stopShake();
-  cardEls.forEach(el => el.classList.remove('is-dragging'));
+  cardEls.forEach(el => el.classList.remove('is-dragging', 'is-pressed'));
 
-  if (!d.axis || !e) { setPulling(false); layout(); return; }
+  if (!d.axis || !e) {
+    setPulling(false);
+    // 動かさずに離した＝タップ。横のカードなら、それを中央に持ってくる
+    if (e && d.cardIndex !== index) { index = d.cardIndex; FX.swipe(); }
+    layout();
+    return;
+  }
   const dx = e.clientX - d.x0;
   const dy = e.clientY - d.y0;
 

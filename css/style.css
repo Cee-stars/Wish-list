@@ -94,6 +94,8 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
   z-index:5;
 }
 .card.is-dragging{transition:none}
+/* 指で押している間・引っぱっている間は、黄色い縁が消える（動画と同じ） */
+.card.is-pressed,
 .card.is-pulled{box-shadow:0 26px 54px rgba(0,0,0,.7)}
 .card.is-springing{transition:transform .52s cubic-bezier(.2,1.5,.42,1)}
 .card-edit{
@@ -103,7 +105,8 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 }
 .card-edit svg{width:15px;height:15px;stroke-width:2.2}
 .card.is-center .card-edit{opacity:1;transform:none;pointer-events:auto}
-.card.is-center.is-pulled .card-edit{opacity:0;pointer-events:none}
+.card.is-center.is-pulled .card-edit,
+.card.is-center.is-pressed .card-edit{opacity:0;pointer-events:none}
 .card-edit:active{background:rgba(0,0,0,.55)}
 
 .icon-btn.is-off{color:rgba(255,255,255,.26)}
@@ -135,7 +138,8 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 }
 .card-edit svg{width:15px;height:15px;stroke-width:2.2}
 .card.is-center .card-edit{opacity:1;transform:none;pointer-events:auto}
-.card.is-center.is-pulled .card-edit{opacity:0;pointer-events:none}
+.card.is-center.is-pulled .card-edit,
+.card.is-center.is-pressed .card-edit{opacity:0;pointer-events:none}
 .card-edit:active{background:rgba(0,0,0,.55)}
 
 .icon-btn.is-off{color:rgba(255,255,255,.26)}
